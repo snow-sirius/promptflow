@@ -116,7 +116,8 @@ public sealed class StorageRepository : IDisposable
             using var cmd = _connection.CreateCommand();
             cmd.CommandText = $@"SELECT id, display_text, created_at, last_copied_at,
                                        is_favorite, image_png_blob IS NOT NULL AS has_image,
-                                       {TextLengthSql("text_content")} AS text_length
+                                       {TextLengthSql("text_content")} AS text_length,
+                                       {BlobSizeSql("image_png_blob")} AS image_size
                                 FROM clipboard_items
                                 WHERE ($beforeTime IS NULL OR last_copied_at < $beforeTime
                                       OR (last_copied_at = $beforeTime AND id < $beforeId))
@@ -142,7 +143,8 @@ public sealed class StorageRepository : IDisposable
             using var cmd = _connection.CreateCommand();
             cmd.CommandText = $@"SELECT ci.id, ci.display_text, ci.created_at,
                                        ci.last_copied_at, ci.is_favorite, ci.image_png_blob IS NOT NULL AS has_image,
-                                       fi.sort_order, {TextLengthSql("ci.text_content")} AS text_length
+                                       fi.sort_order, {TextLengthSql("ci.text_content")} AS text_length,
+                                       {BlobSizeSql("ci.image_png_blob")} AS image_size
                                 FROM clipboard_items ci
                                 JOIN folder_items fi ON fi.item_id=ci.id
                                 WHERE fi.folder_id=$folder
@@ -425,6 +427,10 @@ public sealed class StorageRepository : IDisposable
     private static string TextLengthSql(string textColumn) =>
         $"LENGTH(REPLACE(REPLACE(COALESCE({textColumn},''), char(13), ''), char(10), ''))";
 
+    /// <summary>列表里的图片大小：LENGTH 对 BLOB 返回字节数，SQLite 只读长度、不拉取图片内容。</summary>
+    private static string BlobSizeSql(string blobColumn) =>
+        $"COALESCE(LENGTH({blobColumn}),0)";
+
     private static List<ClipboardItem> ReadSummaryItems(SqliteCommand cmd)
     {
         using var reader = cmd.ExecuteReader();
@@ -437,7 +443,8 @@ public sealed class StorageRepository : IDisposable
             LastCopiedAt = DateTime.Parse(reader.GetString(3), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
             IsFavorite = reader.GetInt32(4) != 0,
             HasImage = reader.GetInt32(5) != 0,
-            TextLength = reader.GetInt32(6)
+            TextLength = reader.GetInt32(6),
+            ImageSize = reader.GetInt64(7)
         });
         return list;
     }
@@ -461,7 +468,8 @@ public sealed class StorageRepository : IDisposable
             IsFavorite = reader.GetInt32(4) != 0,
             HasImage = reader.GetInt32(5) != 0,
             SortOrder = reader.GetInt32(6),
-            TextLength = reader.GetInt32(7)
+            TextLength = reader.GetInt32(7),
+            ImageSize = reader.GetInt64(8)
         });
         return list;
     }

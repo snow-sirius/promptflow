@@ -233,7 +233,7 @@ public sealed class StorageRepositoryTests
     }
 
     [Fact]
-    public void PageQueriesReportTextLengthWithoutLineBreaks()
+    public void PageQueriesReportTextLengthAndImageSize()
     {
         WithRepository((repo, _) =>
         {
@@ -242,9 +242,10 @@ public sealed class StorageRepositoryTests
                 TextContent = "第一行\r\n第二行\n", DisplayText = "第一行 第二行",
                 CreatedAt = DateTime.UtcNow, LastCopiedAt = DateTime.UtcNow
             }, 10);
+            var imageBytes = new byte[3000];
             var image = repo.UpsertClipboard(new ClipboardItem
             {
-                DisplayText = "图片", ImagePng = [1, 2, 3],
+                DisplayText = "图片", ImagePng = imageBytes,
                 CreatedAt = DateTime.UtcNow, LastCopiedAt = DateTime.UtcNow
             }, 10);
             var folder = repo.CreateFolder("counted");
@@ -253,17 +254,22 @@ public sealed class StorageRepositoryTests
 
             var history = Assert.Single(repo.GetHistoryPage(10).Items, i => i.Id == text.Id);
             Assert.Equal(6, history.TextLength);
-            Assert.True(history.HasTextCount);
-            Assert.Equal("6 字", history.TextLengthText);
+            Assert.True(history.HasMetaText);
+            Assert.Equal("6 字", history.MetaText);
+            Assert.Equal(0L, history.ImageSize);
 
             // 收藏夹分页走另一条 SELECT，字数同样来自数据库统计而不是展示文字。
             var fromFolder = Assert.Single(repo.GetFolderPage(folder, 10).Items, i => i.Id == text.Id);
             Assert.Equal(6, fromFolder.TextLength);
 
+            // 图片词条没有字数，改为显示文件大小；分页查询依旧不会把图片本身读出来。
             var imageItem = Assert.Single(repo.GetHistoryPage(10).Items, i => i.Id == image.Id);
-            Assert.Equal(0, imageItem.TextLength);
-            Assert.False(imageItem.HasTextCount);
-            Assert.Empty(imageItem.TextLengthText);
+            Assert.True(imageItem.HasMetaText);
+            Assert.Equal("2.9 KB", imageItem.MetaText);
+            Assert.Equal(3000L, imageItem.ImageSize);
+            Assert.Null(imageItem.ImagePng);
+            var imageFromFolder = Assert.Single(repo.GetFolderPage(folder, 10).Items, i => i.Id == image.Id);
+            Assert.Equal(3000L, imageFromFolder.ImageSize);
         });
     }
 
