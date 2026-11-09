@@ -183,13 +183,6 @@ public partial class MainWindow : Window
         menu.IsOpen = true;
     }
 
-    private void CloseContextMenuOnly()
-    {
-        if (_activeContextMenu is null) return;
-        _activeContextMenu.IsOpen = false;
-        _activeContextMenu = null;
-        _contextMenuOpen = false;
-    }
     private void Close_Click(object sender, RoutedEventArgs e) => HideMenus();
     private void Header_MouseLeftButtonDown(object sender, MouseButtonEventArgs e) { if (e.LeftButton == MouseButtonState.Pressed) DragMove(); }
 
@@ -1392,34 +1385,54 @@ public partial class MainWindow : Window
         if (code >= 0 && Environment.TickCount64 >= _outsideClickEnabledAt &&
             IsMouseButtonDown(wParam) && (IsVisible || _actionBar.IsVisible))
         {
-            var point = Marshal.PtrToStructure<MouseHookStruct>(lParam).Point;
-            var clickedRoot = GetAncestor(WindowFromPoint(point), GaRoot);
+            // The hook reports physical pixels, but this process is system-DPI
+            // aware. On a monitor whose DPI differs from the system DPI (a 100%
+            // secondary display next to a 125% primary, for example) the hook point
+            // and WindowFromPoint live in spaces 25% apart, so hit-testing the raw
+            // hook point reported clicks on our own popups as clicks on another
+            // monitor and dismissed every menu. Test the cursor position in this
+            // process's own space too and treat either interpretation as "inside".
+            var hookPoint = Marshal.PtrToStructure<MouseHookStruct>(lParam).Point;
+            var hookHitOwnWindow = IsOwnWindowAtPoint(hookPoint);
+            var cursorHitOwnWindow = GetCursorPos(out var cursorPoint) && IsOwnWindowAtPoint(cursorPoint);
+            if (hookHitOwnWindow || cursorHitOwnWindow)
+            {
+                if (!hookHitOwnWindow)
+                    AppLog.Info($"Mouse hook point and cursor position disagree; kept the menus open. HookPoint=({hookPoint.X},{hookPoint.Y}); CursorPoint=({cursorPoint.X},{cursorPoint.Y})");
+                return CallNextHookEx(_outsideMouseHook, code, wParam, lParam);
+            }
 
             // Context menus are separate popup windows. The first click outside
             // the popup only dismisses the popup; a later click can dismiss the
             // floating windows themselves.
             if (_contextMenuOpen)
             {
-                var menuHandle = GetContextMenuHandle();
-                var menuRoot = menuHandle == IntPtr.Zero ? IntPtr.Zero : GetAncestor(menuHandle, GaRoot);
-                if (menuRoot == IntPtr.Zero || clickedRoot != menuRoot)
-                    Dispatcher.BeginInvoke(CloseContextMenuOnly, DispatcherPriority.Input);
+                // Dismissal is queued, so remember which menu the click belonged
+                // to: a menu opened by this very click (right-clicking a second
+                // row, for instance) must survive it.
+                var menu = _activeContextMenu;
+                Dispatcher.BeginInvoke(() =>
+                {
+                    if (!ReferenceEquals(_activeContextMenu, menu)) return;
+                    menu?.SetCurrentValue(ContextMenu.IsOpenProperty, false);
+                    _activeContextMenu = null;
+                    _contextMenuOpen = false;
+                }, DispatcherPriority.Input);
             }
             else
             {
-                var own = new WindowInteropHelper(this).Handle;
-                var bar = new WindowInteropHelper(_actionBar).Handle;
-                if (clickedRoot != own && clickedRoot != bar)
-                    Dispatcher.BeginInvoke(HideMenus, DispatcherPriority.Input);
+                Dispatcher.BeginInvoke(HideMenus, DispatcherPriority.Input);
             }
         }
         return CallNextHookEx(_outsideMouseHook, code, wParam, lParam);
     }
 
-    private IntPtr GetContextMenuHandle()
+    private static bool IsOwnWindowAtPoint(Point point)
     {
-        if (_activeContextMenu is null || !_activeContextMenu.IsOpen) return IntPtr.Zero;
-        return (PresentationSource.FromVisual(_activeContextMenu) as HwndSource)?.Handle ?? IntPtr.Zero;
+        var window = GetAncestor(WindowFromPoint(point), GaRoot);
+        if (window == IntPtr.Zero) return false;
+        _ = GetWindowThreadProcessId(window, out var processId);
+        return processId == (uint)Environment.ProcessId;
     }
 
     private static bool IsMouseButtonDown(IntPtr message)
@@ -1532,6 +1545,7 @@ public partial class MainWindow : Window
     [DllImport("user32.dll")] private static extern bool UnhookWindowsHookEx(IntPtr hook);
     [DllImport("user32.dll")] private static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(Point point);
+    [DllImport("user32.dll")] private static extern bool GetCursorPos(out Point point);
     [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
     [DllImport("kernel32.dll")] private static extern IntPtr GetModuleHandle(string? name);
     [DllImport("user32.dll", SetLastError = true)] private static extern uint SendInput(uint count, [MarshalAs(UnmanagedType.LPArray), In] Input[] inputs, int size);
