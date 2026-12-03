@@ -988,7 +988,8 @@ public partial class MainWindow : Window
             // the bottom-right corner of the scroll area, and translations inserted
             // under their source line once requested.
             body.MaxHeight = 320;
-            var preview = new TranslationPreview(previewItem.TextContent ?? previewItem.DisplayText, _settings.Current.TranslationTarget);
+            var preview = new TranslationPreview(previewItem.TextContent ?? previewItem.DisplayText,
+                _settings.Current.TranslationTarget, TranslationService.ParseProvider(_settings.Current.TranslationProvider));
             preview.TranslationRequested += async (_, request) => await TranslatePreviewAsync(preview, request);
             preview.CopyRequested += (_, request) => CopyPreviewText(preview, request);
             _hoverPreviewView = preview;
@@ -1048,11 +1049,10 @@ public partial class MainWindow : Window
     {
         try
         {
-            var provider = TranslationService.ParseProvider(_settings.Current.TranslationProvider);
-            var translated = await TranslationService.Shared.TranslateLinesAsync(request.Lines, request.TargetLanguage, provider);
+            var translated = await TranslationService.Shared.TranslateLinesAsync(request.Lines, request.TargetLanguage, request.Provider);
             if (!ReferenceEquals(_hoverPreviewView, preview) || !preview.IsLoaded) return;
             preview.ShowTranslations(translated);
-            AppLog.Info($"Hover preview translated. Lines={request.Lines.Count}; Target={request.TargetLanguage}; Provider={provider}");
+            AppLog.Info($"Hover preview translated. Lines={request.Lines.Count}; Target={request.TargetLanguage}; Provider={request.Provider}");
         }
         catch (TranslationException ex)
         {

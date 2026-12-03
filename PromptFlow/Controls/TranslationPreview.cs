@@ -26,14 +26,16 @@ namespace PromptFlow.Controls;
 
 public sealed class TranslationRequestedEventArgs : EventArgs
 {
-    public TranslationRequestedEventArgs(IReadOnlyList<string> lines, string targetLanguage)
+    public TranslationRequestedEventArgs(IReadOnlyList<string> lines, string targetLanguage, TranslationProvider provider)
     {
         Lines = lines;
         TargetLanguage = targetLanguage;
+        Provider = provider;
     }
 
     public IReadOnlyList<string> Lines { get; }
     public string TargetLanguage { get; }
+    public TranslationProvider Provider { get; }
 }
 
 public sealed class CopyRequestedEventArgs : EventArgs
@@ -79,9 +81,14 @@ public sealed class TranslationPreview : Grid
     private readonly StackPanel _linePanel;
     private readonly Canvas _highlightLayer;
     private readonly Button _translateButton;
+    private readonly Button _engineButton;
+    private readonly Button _languageButton;
     private readonly TextBlock _notice;
     private readonly string? _configuredTarget;
+    private TranslationProvider _provider;
+    private string? _targetOverride;
     private static readonly Style TranslateButtonStyle = BuildTranslateButtonStyle();
+    private static readonly Style FooterButtonStyle = BuildFooterButtonStyle();
     private readonly List<string> _lines = new();
     private readonly List<TextBox> _boxes = new();
     private List<string> _translationTexts = new();
@@ -97,12 +104,13 @@ public sealed class TranslationPreview : Grid
     private ContextMenu? _menu;
     private DispatcherTimer? _noticeTimer;
 
-    public TranslationPreview(string text, string? targetLanguage = null)
+    public TranslationPreview(string text, string? targetLanguage = null, TranslationProvider provider = TranslationProvider.Edge)
     {
         Background = Brushes.Transparent;
         Focusable = true;
         FocusVisualStyle = null;
         _configuredTarget = targetLanguage;
+        _provider = provider;
 
         LoadLines(text);
 
@@ -132,6 +140,11 @@ public sealed class TranslationPreview : Grid
         _translateButton.Click += (_, _) => RequestTranslation();
         _translateButton.PreviewMouseRightButtonDown += (_, e) => { ShowMenu(); e.Handled = true; };
 
+        // Engine and language switches only make sense once a translation exists, so
+        // they stay hidden until the preview enters the translated state.
+        _engineButton = CreateFooterButton("Edge", "切换翻译引擎", (_, _) => ShowEngineMenu());
+        _languageButton = CreateFooterButton("中文", "切换目标语言", (_, _) => ShowLanguageMenu());
+
         _notice = new TextBlock
         {
             FontSize = 11,
@@ -141,14 +154,20 @@ public sealed class TranslationPreview : Grid
             Margin = new Thickness(0, 0, 8, 0),
             Visibility = Visibility.Collapsed
         };
-        // The button and the notice live in their own footer row, so the scrollbar
-        // ends above them and the text column is never covered or squeezed.
+        // The controls live in their own footer row, so the scrollbar ends above them
+        // and the text column is never covered or squeezed.
         var footer = new Grid { Height = FooterHeight };
         footer.ColumnDefinitions.Add(new ColumnDefinition());
         footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         Grid.SetColumn(_notice, 0);
-        Grid.SetColumn(_translateButton, 1);
+        Grid.SetColumn(_engineButton, 1);
+        Grid.SetColumn(_languageButton, 2);
+        Grid.SetColumn(_translateButton, 3);
         footer.Children.Add(_notice);
+        footer.Children.Add(_engineButton);
+        footer.Children.Add(_languageButton);
         footer.Children.Add(_translateButton);
 
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -179,7 +198,7 @@ public sealed class TranslationPreview : Grid
     {
         get
         {
-            var configured = _configuredTarget?.Trim();
+            var configured = (_targetOverride ?? _configuredTarget)?.Trim();
             if (string.IsNullOrEmpty(configured) || configured.Equals("auto", StringComparison.OrdinalIgnoreCase))
                 return TranslationService.DetectTarget(string.Join("\n", _lines));
             return TranslationService.NormalizeTarget(configured);
@@ -198,7 +217,7 @@ public sealed class TranslationPreview : Grid
         _busy = true;
         UpdateButtonState();
         var target = TranslationService.NormalizeTarget(targetLanguage ?? DefaultTarget);
-        TranslationRequested?.Invoke(this, new TranslationRequestedEventArgs(_lines, target));
+        TranslationRequested?.Invoke(this, new TranslationRequestedEventArgs(_lines, target, _provider));
     }
 
     public void ShowTranslations(IReadOnlyList<string> translations)
@@ -211,6 +230,9 @@ public sealed class TranslationPreview : Grid
             _translationTexts.Add(string.IsNullOrWhiteSpace(_lines[i]) ? string.Empty : text);
         }
         _translated = true;
+        _engineButton.Visibility = Visibility.Visible;
+        _languageButton.Visibility = Visibility.Visible;
+        UpdateFooterButtons();
         _scroll.MaxHeight = ExpandedScrollHeight;
         RebuildRows();
         UpdateButtonState();
@@ -231,7 +253,7 @@ public sealed class TranslationPreview : Grid
         _translateButton.Content = _busy ? "…" : "译";
         _translateButton.ToolTip = _translated
             ? "已翻译（右键可改语言或复制）"
-            : $"翻译为{TargetName(DefaultTarget)}（右键可选语言）";
+            : $"翻译为{TargetName(DefaultTarget)}（译完可切换引擎或语言）";
     }
 
     private static string TargetName(string code) => code switch
@@ -246,6 +268,109 @@ public sealed class TranslationPreview : Grid
         "ru" => "俄文",
         _ => "简体中文"
     };
+
+    private static string ShortTargetName(string code) => code switch
+    {
+        "en" => "EN",
+        "zh-Hant" => "繁中",
+        "ja" => "日本語",
+        "ko" => "한국어",
+        "fr" => "FR",
+        "de" => "DE",
+        "es" => "ES",
+        "ru" => "RU",
+        _ => "中文"
+    };
+
+    private static string ShortProviderName(TranslationProvider provider) => provider switch
+    {
+        TranslationProvider.Google => "Google",
+        TranslationProvider.MyMemory => "MyMemory",
+        _ => "Edge"
+    };
+
+    private void UpdateFooterButtons()
+    {
+        _engineButton.Content = ShortProviderName(_provider);
+        _languageButton.Content = ShortTargetName(DefaultTarget);
+        _engineButton.ToolTip = $"翻译引擎：{TranslationService.ProviderName(_provider)}（点击切换）";
+        _languageButton.ToolTip = $"目标语言：{TargetName(DefaultTarget)}（点击切换）";
+    }
+
+    private static Button CreateFooterButton(string text, string toolTip, RoutedEventHandler onClick)
+    {
+        var button = new Button
+        {
+            Content = text,
+            Style = FooterButtonStyle,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(4, 0, 0, 0),
+            ToolTip = toolTip,
+            Visibility = Visibility.Collapsed
+        };
+        button.Click += onClick;
+        return button;
+    }
+
+    private void ShowEngineMenu()
+    {
+        var menu = new ContextMenu();
+        foreach (var provider in Enum.GetValues<TranslationProvider>())
+        {
+            var item = new MenuItem { Header = (provider == _provider ? "✓ " : "   ") + TranslationService.ProviderName(provider) };
+            var chosen = provider;
+            item.Click += (_, _) =>
+            {
+                if (chosen == _provider) return;
+                _provider = chosen;
+                UpdateFooterButtons();
+                RequestTranslation(_targetOverride);
+            };
+            menu.Items.Add(item);
+        }
+        OpenFooterMenu(menu, _engineButton);
+    }
+
+    private void ShowLanguageMenu()
+    {
+        var menu = new ContextMenu();
+        var languages = new (string Code, string Name)[]
+        {
+            ("zh-Hans", "简体中文"),
+            ("zh-Hant", "繁体中文"),
+            ("en", "英文"),
+            ("ja", "日文"),
+            ("ko", "韩文"),
+            ("fr", "法文"),
+            ("de", "德文"),
+            ("es", "西班牙文"),
+            ("ru", "俄文")
+        };
+        var current = DefaultTarget;
+        foreach (var (code, name) in languages)
+        {
+            var item = new MenuItem { Header = (code == current ? "✓ " : "   ") + name };
+            var chosen = code;
+            item.Click += (_, _) =>
+            {
+                _targetOverride = chosen;
+                UpdateFooterButtons();
+                RequestTranslation(chosen);
+            };
+            menu.Items.Add(item);
+        }
+        OpenFooterMenu(menu, _languageButton);
+    }
+
+    private void OpenFooterMenu(ContextMenu menu, FrameworkElement target)
+    {
+        CloseMenu();
+        menu.PlacementTarget = target;
+        menu.Placement = PlacementMode.Top;
+        menu.Closed += (_, _) => { if (ReferenceEquals(_menu, menu)) _menu = null; };
+        _menu = menu;
+        menu.IsOpen = true;
+    }
 
     private void LoadLines(string text)
     {
@@ -335,7 +460,7 @@ public sealed class TranslationPreview : Grid
     private void OnPreviewMouseDown(object sender, MouseButtonEventArgs e)
     {
         if (e.ChangedButton != MouseButton.Left) return;
-        if (IsWithinTranslateButton(e.OriginalSource as DependencyObject)) return;
+        if (IsWithinFooterButton(e.OriginalSource as DependencyObject)) return;
         Focus();
         if (_boxes.Count == 0) return;
         var hit = Locate(e.GetPosition(_linePanel));
@@ -541,14 +666,8 @@ public sealed class TranslationPreview : Grid
         };
         menu.Items.Add(copyBoth);
 
-        menu.Items.Add(new Separator());
-        var toChinese = new MenuItem { Header = "翻译为简体中文" };
-        toChinese.Click += (_, _) => RequestTranslation("zh-Hans");
-        menu.Items.Add(toChinese);
-        var toEnglish = new MenuItem { Header = "翻译为英文" };
-        toEnglish.Click += (_, _) => RequestTranslation("en");
-        menu.Items.Add(toEnglish);
-
+        // Engine and language switching live in the footer buttons once translated;
+        // this menu stays focused on copying.
         menu.PlacementTarget = this;
         menu.Placement = PlacementMode.MousePoint;
         menu.Closed += (_, _) => { if (ReferenceEquals(_menu, menu)) _menu = null; };
@@ -578,11 +697,12 @@ public sealed class TranslationPreview : Grid
         _noticeTimer.Start();
     }
 
-    private bool IsWithinTranslateButton(DependencyObject? source)
+    private bool IsWithinFooterButton(DependencyObject? source)
     {
         while (source is not null)
         {
-            if (ReferenceEquals(source, _translateButton)) return true;
+            if (ReferenceEquals(source, _translateButton) || ReferenceEquals(source, _engineButton) ||
+                ReferenceEquals(source, _languageButton)) return true;
             source = source is Visual or System.Windows.Media.Media3D.Visual3D
                 ? VisualTreeHelper.GetParent(source)
                 : LogicalTreeHelper.GetParent(source);
@@ -618,6 +738,40 @@ public sealed class TranslationPreview : Grid
                     </Trigger>
                     <Trigger Property="IsEnabled" Value="False">
                         <Setter TargetName="Chrome" Property="Opacity" Value="0.55"/>
+                    </Trigger>
+                </ControlTemplate.Triggers>
+            </ControlTemplate>
+        </Setter.Value>
+    </Setter>
+</Style>
+""");
+
+    private static Style BuildFooterButtonStyle() => (Style)XamlReader.Parse("""
+<Style xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" TargetType="Button">
+    <Setter Property="Height" Value="20"/>
+    <Setter Property="MinWidth" Value="30"/>
+    <Setter Property="Padding" Value="6,0"/>
+    <Setter Property="FontSize" Value="10.5"/>
+    <Setter Property="Cursor" Value="Hand"/>
+    <Setter Property="Background" Value="#26364A"/>
+    <Setter Property="Foreground" Value="#BFD0E4"/>
+    <Setter Property="BorderThickness" Value="0"/>
+    <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+    <Setter Property="HorizontalContentAlignment" Value="Center"/>
+    <Setter Property="VerticalContentAlignment" Value="Center"/>
+    <Setter Property="Template">
+        <Setter.Value>
+            <ControlTemplate TargetType="Button">
+                <Border x:Name="Chrome" Background="{TemplateBinding Background}" CornerRadius="4" SnapsToDevicePixels="True">
+                    <ContentPresenter Content="{TemplateBinding Content}" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="{TemplateBinding Padding}"/>
+                </Border>
+                <ControlTemplate.Triggers>
+                    <Trigger Property="IsMouseOver" Value="True">
+                        <Setter TargetName="Chrome" Property="Background" Value="#3B5069"/>
+                        <Setter Property="Foreground" Value="#E6EEF8"/>
+                    </Trigger>
+                    <Trigger Property="IsPressed" Value="True">
+                        <Setter TargetName="Chrome" Property="Background" Value="#1D2937"/>
                     </Trigger>
                 </ControlTemplate.Triggers>
             </ControlTemplate>
