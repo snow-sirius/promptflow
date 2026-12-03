@@ -30,7 +30,25 @@ public partial class SettingsWindow : Window
         MaxHistoryBox.Text = settings.MaxHistoryItems.ToString();
         DataPathBox.Text = settings.DataDirectory;
         ExclusionsBox.Text = string.Join(Environment.NewLine, exclusions);
+        SelectTag(TranslationProviderBox, settings.TranslationProvider);
+        SelectTag(TranslationTargetBox, settings.TranslationTarget);
     }
+
+    private static void SelectTag(System.Windows.Controls.ComboBox box, string? value)
+    {
+        foreach (System.Windows.Controls.ComboBoxItem item in box.Items)
+        {
+            if (string.Equals(item.Tag as string, value, StringComparison.OrdinalIgnoreCase))
+            {
+                box.SelectedItem = item;
+                return;
+            }
+        }
+        if (box.Items.Count > 0) box.SelectedIndex = 0;
+    }
+
+    private static string SelectedTag(System.Windows.Controls.ComboBox box)
+        => (box.SelectedItem as System.Windows.Controls.ComboBoxItem)?.Tag as string ?? string.Empty;
 
     private void HotkeyBox_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
@@ -75,6 +93,7 @@ public partial class SettingsWindow : Window
     {
         AutoStartCheck.IsChecked = false; MonitorCheck.IsChecked = true; HotkeyBox.Text = "Ctrl+XButton1";
         MaxHistoryBox.Text = "500"; DataPathBox.Text = SettingsService.GetDefaultDataDirectory(); ExclusionsBox.Clear();
+        SelectTag(TranslationProviderBox, "edge"); SelectTag(TranslationTargetBox, "auto");
     }
     private void ClearHistory_Click(object sender, RoutedEventArgs e)
     {
@@ -88,7 +107,16 @@ public partial class SettingsWindow : Window
     {
         if (!int.TryParse(MaxHistoryBox.Text, out var max) || max < 1) max = 500;
         var hotkey = string.IsNullOrWhiteSpace(HotkeyBox.Text) ? _initial.Hotkey : HotkeyBox.Text.Trim();
-        var settings = _initial with { StartWithWindows = AutoStartCheck.IsChecked == true, MonitorEnabled = MonitorCheck.IsChecked == true, Hotkey = hotkey, MaxHistoryItems = max, DataDirectory = DataPathBox.Text.Trim() };
+        var settings = _initial with
+        {
+            StartWithWindows = AutoStartCheck.IsChecked == true,
+            MonitorEnabled = MonitorCheck.IsChecked == true,
+            Hotkey = hotkey,
+            MaxHistoryItems = max,
+            DataDirectory = DataPathBox.Text.Trim(),
+            TranslationProvider = SelectedTag(TranslationProviderBox) is { Length: > 0 } provider ? provider : "edge",
+            TranslationTarget = SelectedTag(TranslationTargetBox) is { Length: > 0 } target ? target : "auto"
+        };
         var exclusions = ExclusionsBox.Text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
         SaveRequested?.Invoke(this, new SettingsSaveEventArgs(settings, exclusions)); Close();
     }

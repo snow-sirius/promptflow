@@ -44,6 +44,11 @@ public class TranslationServiceTests
         return new TranslationService(new HttpClient(handler));
     }
 
+    private static HttpResponseMessage Json(string body) => new(HttpStatusCode.OK)
+    {
+        Content = new StringContent(body, Encoding.UTF8, "application/json")
+    };
+
     [Fact]
     public async Task Keeps_lines_aligned_and_leaves_blank_lines_empty()
     {
@@ -149,5 +154,70 @@ public class TranslationServiceTests
         var result = await service.TranslateTextAsync("one\ntwo", "zh-Hans");
 
         Assert.Equal("译:one\n译:two", result);
+    }
+
+    [Theory]
+    [InlineData("edge", TranslationProvider.Edge)]
+    [InlineData("Google", TranslationProvider.Google)]
+    [InlineData("my-memory", TranslationProvider.MyMemory)]
+    [InlineData("unknown", TranslationProvider.Edge)]
+    [InlineData(null, TranslationProvider.Edge)]
+    public void Parses_the_configured_provider(string? value, TranslationProvider expected)
+        => Assert.Equal(expected, TranslationService.ParseProvider(value));
+
+    [Fact]
+    public async Task Google_provider_uses_its_endpoint_and_joins_sentence_fragments()
+    {
+        var service = Create(_ => Json("[[[\"你好\",\"Hello\",null,null,10],[\"世界\",\" world\",null,null,10]],null,\"en\"]"), out var handler);
+
+        var result = await service.TranslateLinesAsync(["Hello world"], "zh-CN", TranslationProvider.Google);
+
+        Assert.Equal("你好世界", result[0]);
+        Assert.Contains("translate.googleapis.com", handler.Urls[0]);
+        Assert.Contains("tl=zh-CN", handler.Bodies[0]);
+        Assert.Contains("q=Hello+world", handler.Bodies[0]);
+    }
+
+    [Fact]
+    public async Task Google_provider_maps_traditional_chinese_to_zh_tw()
+    {
+        var service = Create(_ => Json("[[[\"你好\",\"Hello\",null,null,10]]]"), out var handler);
+
+        await service.TranslateLinesAsync(["Hello"], "zh-Hant", TranslationProvider.Google);
+
+        Assert.Contains("tl=zh-TW", handler.Bodies[0]);
+    }
+
+    [Fact]
+    public async Task MyMemory_provider_decodes_entities_and_auto_detects_the_source()
+    {
+        var service = Create(_ => Json("{\"responseData\":{\"translatedText\":\"你好 &amp; 世界\"},\"responseStatus\":200}"), out var handler);
+
+        var result = await service.TranslateLinesAsync(["Hello & world"], "zh-CN", TranslationProvider.MyMemory);
+
+        Assert.Equal("你好 & 世界", result[0]);
+        Assert.Contains("api.mymemory.translated.net", handler.Urls[0]);
+        Assert.Contains("langpair=Autodetect|zh-CN", Uri.UnescapeDataString(handler.Urls[0]));
+    }
+
+    [Fact]
+    public async Task MyMemory_provider_reports_an_exhausted_quota()
+    {
+        var service = Create(_ => Json("{\"responseData\":{\"translatedText\":\"\"},\"responseStatus\":200,\"quotaFinished\":true}"), out _);
+
+        var error = await Assert.ThrowsAsync<TranslationException>(
+            () => service.TranslateLinesAsync(["Hello"], "zh-CN", TranslationProvider.MyMemory));
+        Assert.Contains("额度", error.Message);
+    }
+
+    [Fact]
+    public async Task Providers_do_not_share_cached_lines()
+    {
+        var service = Create(_ => Json("[[[\"你好\",\"Hello\",null,null,10]]]"), out var handler);
+
+        await service.TranslateLinesAsync(["Hello"], "zh-CN", TranslationProvider.Edge);
+        await service.TranslateLinesAsync(["Hello"], "zh-CN", TranslationProvider.Google);
+
+        Assert.Equal(2, handler.Urls.Count);
     }
 }

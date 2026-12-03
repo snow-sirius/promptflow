@@ -63,8 +63,9 @@ public sealed class TranslationPreview : Grid
 {
     private const int MaxLines = 400;
     private const int MaxChars = 20000;
-    private const double CompactHeight = 168;
-    private const double ExpandedHeight = 300;
+    private const double CompactScrollHeight = 146;
+    private const double ExpandedScrollHeight = 278;
+    private const double FooterHeight = 22;
 
     private static readonly Brush SourceBrush = new SolidColorBrush(Color.FromRgb(0x93, 0xA3, 0xB8));
     private static readonly Brush NoticeBrush = new SolidColorBrush(Color.FromRgb(0x9F, 0xB3, 0xCB));
@@ -79,7 +80,7 @@ public sealed class TranslationPreview : Grid
     private readonly Canvas _highlightLayer;
     private readonly Button _translateButton;
     private readonly TextBlock _notice;
-    private readonly Border _noticeHost;
+    private readonly string? _configuredTarget;
     private static readonly Style TranslateButtonStyle = BuildTranslateButtonStyle();
     private readonly List<string> _lines = new();
     private readonly List<TextBox> _boxes = new();
@@ -96,11 +97,12 @@ public sealed class TranslationPreview : Grid
     private ContextMenu? _menu;
     private DispatcherTimer? _noticeTimer;
 
-    public TranslationPreview(string text)
+    public TranslationPreview(string text, string? targetLanguage = null)
     {
         Background = Brushes.Transparent;
         Focusable = true;
         FocusVisualStyle = null;
+        _configuredTarget = targetLanguage;
 
         LoadLines(text);
 
@@ -111,21 +113,12 @@ public sealed class TranslationPreview : Grid
         content.Children.Add(_linePanel);
         _scroll = new ScrollViewer
         {
-            MaxHeight = CompactHeight,
+            MaxHeight = CompactScrollHeight,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             CanContentScroll = false,
             Focusable = false,
             Content = content
-        };
-        // Keep the scrollbar clear of the corner button: the track ends where the
-        // button starts instead of running into the bottom-right corner. The margin is
-        // applied to the template's ScrollBar once it exists, so the application's
-        // compact scrollbar styling is not replaced.
-        Loaded += (_, _) =>
-        {
-            if (_scroll.Template?.FindName("PART_VerticalScrollBar", _scroll) is System.Windows.Controls.Primitives.ScrollBar scrollBar)
-                scrollBar.Margin = new Thickness(0, 0, 0, 26);
         };
 
         _translateButton = new Button
@@ -133,7 +126,7 @@ public sealed class TranslationPreview : Grid
             Content = "译",
             Style = TranslateButtonStyle,
             HorizontalAlignment = System.Windows.HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Bottom,
+            VerticalAlignment = VerticalAlignment.Center,
             ToolTip = "翻译这段话（右键选择语言或复制）"
         };
         _translateButton.Click += (_, _) => RequestTranslation();
@@ -143,25 +136,27 @@ public sealed class TranslationPreview : Grid
         {
             FontSize = 11,
             Foreground = NoticeBrush,
-            TextTrimming = TextTrimming.CharacterEllipsis
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 8, 0),
+            Visibility = Visibility.Collapsed
         };
-        _noticeHost = new Border
-        {
-            Background = new SolidColorBrush(Color.FromArgb(0xE6, 0x20, 0x29, 0x38)),
-            CornerRadius = new CornerRadius(4),
-            Padding = new Thickness(6, 2, 6, 2),
-            VerticalAlignment = VerticalAlignment.Bottom,
-            HorizontalAlignment = System.Windows.HorizontalAlignment.Left,
-            Margin = new Thickness(0, 0, 30, 2),
-            MaxWidth = 240,
-            IsHitTestVisible = false,
-            Visibility = Visibility.Collapsed,
-            Child = _notice
-        };
+        // The button and the notice live in their own footer row, so the scrollbar
+        // ends above them and the text column is never covered or squeezed.
+        var footer = new Grid { Height = FooterHeight };
+        footer.ColumnDefinitions.Add(new ColumnDefinition());
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(_notice, 0);
+        Grid.SetColumn(_translateButton, 1);
+        footer.Children.Add(_notice);
+        footer.Children.Add(_translateButton);
 
+        RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        Grid.SetRow(_scroll, 0);
+        Grid.SetRow(footer, 1);
         Children.Add(_scroll);
-        Children.Add(_translateButton);
-        Children.Add(_noticeHost);
+        Children.Add(footer);
 
         PreviewMouseLeftButtonDown += OnPreviewMouseDown;
         PreviewMouseMove += OnPreviewMouseMove;
@@ -175,8 +170,21 @@ public sealed class TranslationPreview : Grid
 
     public IReadOnlyList<string> SourceLines => _lines;
 
-    /// <summary>Target used by the one-click default: Chinese content goes to English, anything else to Chinese.</summary>
-    public string DefaultTarget => TranslationService.DetectTarget(string.Join("\n", _lines));
+    /// <summary>
+    /// Default target: the language configured in Settings, or an automatic choice
+    /// when it is left on "auto" (Chinese content goes to English, anything else to
+    /// Simplified Chinese).
+    /// </summary>
+    public string DefaultTarget
+    {
+        get
+        {
+            var configured = _configuredTarget?.Trim();
+            if (string.IsNullOrEmpty(configured) || configured.Equals("auto", StringComparison.OrdinalIgnoreCase))
+                return TranslationService.DetectTarget(string.Join("\n", _lines));
+            return TranslationService.NormalizeTarget(configured);
+        }
+    }
 
     /// <summary>True while the user is dragging a selection or a menu/request is active; the popup must not auto-close then.</summary>
     public bool IsInteracting => _selecting || _busy || _menu?.IsOpen == true;
@@ -203,7 +211,7 @@ public sealed class TranslationPreview : Grid
             _translationTexts.Add(string.IsNullOrWhiteSpace(_lines[i]) ? string.Empty : text);
         }
         _translated = true;
-        _scroll.MaxHeight = ExpandedHeight;
+        _scroll.MaxHeight = ExpandedScrollHeight;
         RebuildRows();
         UpdateButtonState();
     }
@@ -223,8 +231,21 @@ public sealed class TranslationPreview : Grid
         _translateButton.Content = _busy ? "…" : "译";
         _translateButton.ToolTip = _translated
             ? "已翻译（右键可改语言或复制）"
-            : $"翻译为{(DefaultTarget == "en" ? "英文" : "简体中文")}（右键可选语言）";
+            : $"翻译为{TargetName(DefaultTarget)}（右键可选语言）";
     }
+
+    private static string TargetName(string code) => code switch
+    {
+        "en" => "英文",
+        "zh-Hant" => "繁体中文",
+        "ja" => "日文",
+        "ko" => "韩文",
+        "fr" => "法文",
+        "de" => "德文",
+        "es" => "西班牙文",
+        "ru" => "俄文",
+        _ => "简体中文"
+    };
 
     private void LoadLines(string text)
     {
@@ -546,13 +567,13 @@ public sealed class TranslationPreview : Grid
     {
         _notice.Text = message;
         _notice.Foreground = isError ? ErrorBrush : NoticeBrush;
-        _noticeHost.Visibility = Visibility.Visible;
+        _notice.Visibility = Visibility.Visible;
         _noticeTimer?.Stop();
         _noticeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.6) };
         _noticeTimer.Tick += (_, _) =>
         {
             _noticeTimer?.Stop();
-            _noticeHost.Visibility = Visibility.Collapsed;
+            _notice.Visibility = Visibility.Collapsed;
         };
         _noticeTimer.Start();
     }

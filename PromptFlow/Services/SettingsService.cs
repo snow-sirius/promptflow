@@ -9,6 +9,7 @@ namespace PromptFlow.Services;
 public sealed class SettingsService
 {
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private static readonly string[] TranslationTargets = ["auto", "zh-Hans", "zh-Hant", "en", "ja", "ko", "fr", "de", "es", "ru"];
     private readonly string _settingsPath;
     public AppSettings Current { get; private set; }
 
@@ -30,6 +31,8 @@ public sealed class SettingsService
                 if (loaded is not null)
                 {
                     if (string.IsNullOrWhiteSpace(loaded.DataDirectory)) loaded.DataDirectory = GetDefaultDataDirectory();
+                    if (loaded.TranslationProvider is not ("edge" or "google" or "mymemory")) loaded.TranslationProvider = "edge";
+                    if (!TranslationTargets.Contains(loaded.TranslationTarget)) loaded.TranslationTarget = "auto";
                     loaded.ShortcutFolderSlots ??= [null, null, null];
                     while (loaded.ShortcutFolderSlots.Count < 3) loaded.ShortcutFolderSlots.Add(null);
                     if (loaded.ShortcutFolderSlots.Count > 3) loaded.ShortcutFolderSlots = loaded.ShortcutFolderSlots.Take(3).ToList();
