@@ -65,9 +65,9 @@ public sealed class TranslationPreview : Grid
 {
     private const int MaxLines = 400;
     private const int MaxChars = 20000;
-    private const double CompactScrollHeight = 146;
-    private const double ExpandedScrollHeight = 278;
-    private const double FooterHeight = 22;
+    private const double CompactScrollHeight = 142;
+    private const double ExpandedScrollHeight = 274;
+    private const double FooterHeight = 26;
 
     private static readonly Brush SourceBrush = new SolidColorBrush(Color.FromRgb(0x93, 0xA3, 0xB8));
     private static readonly Brush NoticeBrush = new SolidColorBrush(Color.FromRgb(0x9F, 0xB3, 0xCB));
@@ -133,6 +133,7 @@ public sealed class TranslationPreview : Grid
         {
             Content = "译",
             Style = TranslateButtonStyle,
+            Margin = new Thickness(8, 0, 0, 0),
             HorizontalAlignment = System.Windows.HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center,
             ToolTip = "翻译这段话（右键选择语言或复制）"
@@ -142,8 +143,8 @@ public sealed class TranslationPreview : Grid
 
         // Engine and language switches only make sense once a translation exists, so
         // they stay hidden until the preview enters the translated state.
-        _engineButton = CreateFooterButton("Edge", "切换翻译引擎", (_, _) => ShowEngineMenu());
-        _languageButton = CreateFooterButton("中文", "切换目标语言", (_, _) => ShowLanguageMenu());
+        _engineButton = CreateFooterButton("Edge ▾", "切换翻译引擎", (_, _) => ShowEngineMenu());
+        _languageButton = CreateFooterButton("中文 ▾", "切换目标语言", (_, _) => ShowLanguageMenu());
 
         _notice = new TextBlock
         {
@@ -291,8 +292,8 @@ public sealed class TranslationPreview : Grid
 
     private void UpdateFooterButtons()
     {
-        _engineButton.Content = ShortProviderName(_provider);
-        _languageButton.Content = ShortTargetName(DefaultTarget);
+        _engineButton.Content = ShortProviderName(_provider) + " ▾";
+        _languageButton.Content = ShortTargetName(DefaultTarget) + " ▾";
         _engineButton.ToolTip = $"翻译引擎：{TranslationService.ProviderName(_provider)}（点击切换）";
         _languageButton.ToolTip = $"目标语言：{TargetName(DefaultTarget)}（点击切换）";
     }
@@ -304,7 +305,7 @@ public sealed class TranslationPreview : Grid
             Content = text,
             Style = FooterButtonStyle,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(4, 0, 0, 0),
+            Margin = new Thickness(8, 0, 0, 0),
             ToolTip = toolTip,
             Visibility = Visibility.Collapsed
         };
@@ -712,8 +713,8 @@ public sealed class TranslationPreview : Grid
 
     private static Style BuildTranslateButtonStyle() => (Style)XamlReader.Parse("""
 <Style xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" TargetType="Button">
-    <Setter Property="Width" Value="24"/>
-    <Setter Property="Height" Value="20"/>
+    <Setter Property="Width" Value="28"/>
+    <Setter Property="Height" Value="22"/>
     <Setter Property="Padding" Value="0"/>
     <Setter Property="FontSize" Value="11"/>
     <Setter Property="Cursor" Value="Hand"/>
@@ -748,13 +749,13 @@ public sealed class TranslationPreview : Grid
 
     private static Style BuildFooterButtonStyle() => (Style)XamlReader.Parse("""
 <Style xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" TargetType="Button">
-    <Setter Property="Height" Value="20"/>
-    <Setter Property="MinWidth" Value="30"/>
-    <Setter Property="Padding" Value="6,0"/>
-    <Setter Property="FontSize" Value="10.5"/>
+    <Setter Property="Height" Value="22"/>
+    <Setter Property="MinWidth" Value="34"/>
+    <Setter Property="Padding" Value="9,0"/>
+    <Setter Property="FontSize" Value="11"/>
     <Setter Property="Cursor" Value="Hand"/>
-    <Setter Property="Background" Value="#26364A"/>
-    <Setter Property="Foreground" Value="#BFD0E4"/>
+    <Setter Property="Background" Value="Transparent"/>
+    <Setter Property="Foreground" Value="#9FB3CB"/>
     <Setter Property="BorderThickness" Value="0"/>
     <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
     <Setter Property="HorizontalContentAlignment" Value="Center"/>

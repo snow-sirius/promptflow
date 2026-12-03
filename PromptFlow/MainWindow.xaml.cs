@@ -987,7 +987,7 @@ public partial class MainWindow : Window
             // Text entries get the line-by-line preview: a small translate button in
             // the bottom-right corner of the scroll area, and translations inserted
             // under their source line once requested.
-            body.MaxHeight = 320;
+            body.MaxHeight = 330;
             var preview = new TranslationPreview(previewItem.TextContent ?? previewItem.DisplayText,
                 _settings.Current.TranslationTarget, TranslationService.ParseProvider(_settings.Current.TranslationProvider));
             preview.TranslationRequested += async (_, request) => await TranslatePreviewAsync(preview, request);
