@@ -5,6 +5,7 @@ using System.Windows.Input;
 using System.Windows.Threading;
 using System.Windows.Interop;
 using Forms = System.Windows.Forms;
+using PromptFlow.Controls;
 using PromptFlow.Models;
 using PromptFlow.Services;
 using System.IO;
@@ -69,6 +70,7 @@ public partial class MainWindow : Window
     private Border? _dragHighlight;
     private System.Windows.Controls.Primitives.Popup? _dragPreviewPopup;
     private System.Windows.Controls.Primitives.Popup? _hoverPreviewPopup;
+    private TranslationPreview? _hoverPreviewView;
     private DispatcherTimer? _hoverPreviewTimer;
     private ClipboardItem? _hoverPreviewItem;
     private IntPtr _outsideMouseHook;
@@ -982,19 +984,15 @@ public partial class MainWindow : Window
         }
         else
         {
-            body.Child = new ScrollViewer
-            {
-                MaxHeight = 168,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-                Content = new TextBlock
-                {
-                    Text = previewItem.TextContent ?? previewItem.DisplayText,
-                    Foreground = System.Windows.Media.Brushes.White,
-                    TextWrapping = TextWrapping.Wrap,
-                    FontSize = 13
-                }
-            };
+            // Text entries get the line-by-line preview: a small translate button in
+            // the bottom-right corner of the scroll area, and translations inserted
+            // under their source line once requested.
+            body.MaxHeight = 320;
+            var preview = new TranslationPreview(previewItem.TextContent ?? previewItem.DisplayText);
+            preview.TranslationRequested += async (_, request) => await TranslatePreviewAsync(preview, request);
+            preview.CopyRequested += (_, request) => CopyPreviewText(preview, request);
+            _hoverPreviewView = preview;
+            body.Child = preview;
         }
         _hoverPreviewPopup = new System.Windows.Controls.Primitives.Popup
         {
@@ -1023,6 +1021,7 @@ public partial class MainWindow : Window
 
     private void CloseHoverPreview()
     {
+        _hoverPreviewView = null;
         if (_hoverPreviewPopup is null) return;
         _hoverPreviewPopup.IsOpen = false;
         _hoverPreviewPopup.Child = null;
@@ -1031,10 +1030,58 @@ public partial class MainWindow : Window
 
     private void ScheduleHoverPreviewClose()
     {
+        // A drag selection or an open copy menu must survive the pointer leaving the
+        // popup, otherwise the panel vanishes mid-interaction.
+        if (_hoverPreviewView?.IsInteracting == true) return;
         _hoverPreviewTimer?.Stop();
         _hoverPreviewTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(220) };
-        _hoverPreviewTimer.Tick += (_, _) => { _hoverPreviewTimer.Stop(); CloseHoverPreview(); };
+        _hoverPreviewTimer.Tick += (_, _) =>
+        {
+            _hoverPreviewTimer.Stop();
+            if (_hoverPreviewView?.IsInteracting == true) return;
+            CloseHoverPreview();
+        };
         _hoverPreviewTimer.Start();
+    }
+
+    private async Task TranslatePreviewAsync(TranslationPreview preview, TranslationRequestedEventArgs request)
+    {
+        try
+        {
+            var translated = await TranslationService.Shared.TranslateLinesAsync(request.Lines, request.TargetLanguage);
+            if (!ReferenceEquals(_hoverPreviewView, preview) || !preview.IsLoaded) return;
+            preview.ShowTranslations(translated);
+            AppLog.Info($"Hover preview translated. Lines={request.Lines.Count}; Target={request.TargetLanguage}");
+        }
+        catch (TranslationException ex)
+        {
+            AppLog.Warn($"Hover preview translation failed. Target={request.TargetLanguage}; {ex.Message}");
+            if (ReferenceEquals(_hoverPreviewView, preview)) preview.ShowError(ex.Message);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("Hover preview translation failed", ex);
+            if (ReferenceEquals(_hoverPreviewView, preview)) preview.ShowError("翻译失败，请检查网络后重试");
+        }
+    }
+
+    private async void CopyPreviewText(TranslationPreview preview, CopyRequestedEventArgs request)
+    {
+        try
+        {
+            // Writing through ClipboardWriter marks the clipboard sequence as our own
+            // write, so copying a translation does not create a new history entry.
+            var item = new ClipboardItem { TextContent = request.Text, DisplayText = request.Text };
+            var write = await ClipboardWriter.WriteAsync(item, plainText: true, TimeSpan.FromMilliseconds(1500));
+            if (!ReferenceEquals(_hoverPreviewView, preview)) return;
+            if (write.Success) preview.NotifyCopied(request.LineCount);
+            else preview.ShowError("复制失败：剪贴板被其他程序占用");
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("Copying the translated preview failed", ex);
+            if (ReferenceEquals(_hoverPreviewView, preview)) preview.ShowError("复制失败，请稍后重试");
+        }
     }
     private void Item_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {

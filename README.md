@@ -10,6 +10,7 @@ PromptFlow 是一款面向 Windows 的本地剪贴板助手。它会在后台保
 - 通过全局快捷键唤出历史面板，选择内容后粘贴回此前使用的应用。
 - 用文件夹收藏、整理常用内容；支持拖放排序、快捷槽和锁定。
 - 支持图片缩略图、悬停预览、托盘菜单和每个应用的剪贴板监听排除列表。
+- 悬停预览可按行翻译（微软 Edge 免费接口，无需 Key）：译文插在对应原文行下方，可跨原文行只选中译文复制，也能一键复制全部译文或原文与译文交错内容。
 - 右键词条可直接复制回系统剪贴板；写入会等待远控等程序释放被占用的剪贴板。
 - 数据默认保存在 `%LOCALAPPDATA%\PromptFlow\data`，可在设置中改到其他目录。
 
@@ -66,6 +67,7 @@ PromptFlow is a local clipboard assistant for Windows. It keeps text, rich text,
 - Opens a history panel from a global shortcut and pastes an entry back into the previously active application.
 - Organizes frequent entries in folders with drag-and-drop ordering, shortcut slots, and locks.
 - Includes image thumbnails, hover previews, a tray menu, and per-application clipboard exclusions.
+- Hover previews translate line by line through Microsoft Edge's free endpoint (no key): each translation sits under its source line, selections copy translations without the source text, and the whole translation or the interleaved original/translation can be copied in one action.
 - Right-click an entry to copy it back to the system clipboard; writes wait for contention from remote-control or clipboard-sync tools to clear.
 - Stores data locally at `%LOCALAPPDATA%\PromptFlow\data` by default; the location is configurable in Settings.
 
