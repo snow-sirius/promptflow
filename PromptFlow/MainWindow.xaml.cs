@@ -201,7 +201,12 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void PasteToTarget(ClipboardItem item, bool plainText)
+    /// <summary>
+    /// Puts the entry on the clipboard and sends Ctrl+V to the remembered target.
+    /// <paramref name="fileExtension"/> switches the payload from text to a file with that
+    /// extension: chat inputs reject very long text but take the same content as an attachment.
+    /// </summary>
+    private async void PasteToTarget(ClipboardItem item, bool plainText, string? fileExtension = null)
     {
         if (_pasteInProgress) return;
         _pasteInProgress = true;
@@ -227,7 +232,22 @@ public partial class MainWindow : Window
             var bar = new WindowInteropHelper(_actionBar).Handle;
             if (_targetWindow == IntPtr.Zero || !IsWindow(_targetWindow) || _targetWindow == own || _targetWindow == bar)
                 RememberTargetWindow();
-            var write = await ClipboardWriter.WriteAsync(item, plainText, TimeSpan.FromMilliseconds(2000));
+
+            string? exportPath = null;
+            ClipboardWriteOutcome write;
+            if (fileExtension is null)
+            {
+                write = await ClipboardWriter.WriteAsync(item, plainText, TimeSpan.FromMilliseconds(2000));
+            }
+            else
+            {
+                // The target reads the file, not the text, so the body has to reach disk first.
+                var text = item.TextContent ?? item.DisplayText;
+                var hint = string.IsNullOrWhiteSpace(item.DisplayText) ? text : item.DisplayText;
+                exportPath = await Task.Run(() => ClipboardFileExport.Export(text, fileExtension, hint));
+                write = await ClipboardWriter.WriteFileDropAsync([exportPath], TimeSpan.FromMilliseconds(2000));
+                AppLog.Info($"Exported entry text as a paste file. ItemId={item.Id}; Path={exportPath}");
+            }
             if (!write.Success)
             {
                 AppLog.Warn($"Paste command stopped because clipboard write failed. ItemId={item.Id}; Attempts={write.Attempts}; Error={write.Error}; Holder={ClipboardWriter.DescribeClipboardHolder()}");
@@ -243,6 +263,10 @@ public partial class MainWindow : Window
             {
                 AppLog.Warn($"Paste keystroke was not delivered. ItemId={item.Id}; Target=0x{target.ToInt64():X}");
                 StatusText.Text = "粘贴未送达：请确认目标窗口未以管理员权限运行";
+            }
+            else if (exportPath is not null)
+            {
+                StatusText.Text = $"已作为文件粘贴：{Path.GetFileName(exportPath)}";
             }
         }
         catch (Exception ex)
@@ -1110,6 +1134,17 @@ public partial class MainWindow : Window
             menu.Items.Add(new Separator());
             menu.Items.Add(paste);
             menu.Items.Add(plain);
+            if (!item.HasImage)
+            {
+                // Very long text is rejected by chat inputs; the same content pasted as a
+                // file goes through their attachment path instead.
+                var textFile = new MenuItem { Header = "粘贴为 .txt 文件" };
+                textFile.Click += (_, _) => PasteToTarget(item, plainText: true, fileExtension: ClipboardFileExport.TextExtension);
+                var markdownFile = new MenuItem { Header = "粘贴为 .md 文件" };
+                markdownFile.Click += (_, _) => PasteToTarget(item, plainText: true, fileExtension: ClipboardFileExport.MarkdownExtension);
+                menu.Items.Add(textFile);
+                menu.Items.Add(markdownFile);
+            }
             menu.Items.Add(new Separator());
             // 展示标题在上、具体内容在下，名称分别点明"标题"和"内容"，避免两者混淆。
             var display = new MenuItem { Header = "编辑展示标题" };

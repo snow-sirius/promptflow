@@ -68,6 +68,29 @@ public sealed class ClipboardWriterTests
         Assert.Equal(new byte[] { 0, 0, 255, 255, 0, 255, 0, 255 }, dib[48..56]);
     }
 
+    [Fact]
+    public void BuildDropFilesWritesWidePathsWithDoubleTerminator()
+    {
+        string[] paths =
+        [
+            @"C:\Users\me\AppData\Local\PromptFlow\paste\请求体.md",
+            @"D:\tmp\b.txt",
+        ];
+
+        var payload = ClipboardWriter.BuildDropFiles(paths);
+
+        // DROPFILES: pFiles, pt.x, pt.y, fNC, fWide.
+        Assert.Equal(20, BitConverter.ToInt32(payload, 0));
+        Assert.Equal(0, BitConverter.ToInt32(payload, 4));
+        Assert.Equal(0, BitConverter.ToInt32(payload, 8));
+        Assert.Equal(0, BitConverter.ToInt32(payload, 12));
+        Assert.Equal(1, BitConverter.ToInt32(payload, 16));
+
+        // Each path is UTF-16 and null-terminated, and the list ends with a second null.
+        Assert.Equal(20 + paths.Sum(path => (path.Length + 1) * 2) + 2, payload.Length);
+        Assert.Equal(paths[0] + "\0" + paths[1] + "\0\0", Encoding.Unicode.GetString(payload, 20, payload.Length - 20));
+    }
+
     private static int ReadOffset(string header, string name)
     {
         var match = Regex.Match(header, name + @":(\d{10})");

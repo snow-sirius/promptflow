@@ -98,7 +98,10 @@
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="Padding" Value="4"/>
             <Setter Property="MinWidth" Value="154"/>
-            <Setter Property="MaxHeight" Value="188"/>
+            <!-- Tall enough for the longest menu (the entry menu with the file-paste rows, about
+                 300px) so no row hides behind the scrollbar, while staying inside the work area
+                 of a 768px-tall display. Short menus still size to their content. -->
+            <Setter Property="MaxHeight" Value="360"/>
             <Setter Property="HasDropShadow" Value="True"/>
             <Setter Property="Template">
                 <Setter.Value>

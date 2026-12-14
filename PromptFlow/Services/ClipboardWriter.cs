@@ -26,7 +26,12 @@ internal static class ClipboardWriter
     private const uint CfText = 1;
     private const uint CfDib = 8;
     private const uint CfUnicodeText = 13;
+    private const uint CfHDrop = 15;
     private const uint GmemMoveable = 0x0002;
+    /// <summary>DROPEFFECT_COPY: the target copies the file instead of moving it.</summary>
+    private const uint DropEffectCopy = 1;
+    /// <summary>DROPFILES: pFiles(4) + pt(8) + fNC(4) + fWide(4), followed by the file list.</summary>
+    private const int DropFilesHeaderSize = 20;
     private static readonly IntPtr HwndMessage = new(-3);
     private static readonly int[] RetryDelaysMs = [30, 50, 80, 120, 180, 250, 350, 450, 550];
     private static readonly object OwnerGate = new();
@@ -39,7 +44,24 @@ internal static class ClipboardWriter
     {
         var formats = BuildFormats(item, plainText, out var prepareError);
         if (formats is null) return new ClipboardWriteOutcome(false, 0, prepareError, 0);
+        return await WriteFormatsAsync(formats, $"ItemId={item.Id}; PlainText={plainText}", budget);
+    }
 
+    /// <summary>
+    /// Puts files on the clipboard as CF_HDROP, which is what Explorer publishes for a
+    /// copy: pasting into a chat or a browser uploads the file instead of inserting its
+    /// text, so the target's text length limit does not apply.
+    /// </summary>
+    public static async Task<ClipboardWriteOutcome> WriteFileDropAsync(IReadOnlyList<string> paths, TimeSpan budget)
+    {
+        var formats = BuildFileDropFormats(paths, out var prepareError);
+        if (formats is null) return new ClipboardWriteOutcome(false, 0, prepareError, 0);
+        return await WriteFormatsAsync(formats, $"Files={formats.Count}; First={paths[0]}", budget);
+    }
+
+    private static async Task<ClipboardWriteOutcome> WriteFormatsAsync(
+        List<ClipboardFormatData> formats, string describe, TimeSpan budget)
+    {
         var owner = EnsureOwnerWindow();
         if (owner == IntPtr.Zero) return new ClipboardWriteOutcome(false, 0, "无法创建剪贴板所有者窗口", 0);
 
@@ -55,7 +77,7 @@ internal static class ClipboardWriter
                 if (TryWriteOnce(owner, formats, out lastError))
                 {
                     ClipboardMonitor.RecordSelfWriteSequence();
-                    AppLog.Info($"Clipboard write succeeded. ItemId={item.Id}; Formats={formats.Count}; Attempts={attempts}; PlainText={plainText}");
+                    AppLog.Info($"Clipboard write succeeded. {describe}; Formats={formats.Count}; Attempts={attempts}");
                     return new ClipboardWriteOutcome(true, attempts, null, 0);
                 }
             }
@@ -65,7 +87,7 @@ internal static class ClipboardWriter
             await Task.Delay(RetryDelaysMs[Math.Min(attempts - 1, RetryDelaysMs.Length - 1)]);
         }
 
-        AppLog.Warn($"Clipboard write gave up. ItemId={item.Id}; Attempts={attempts}; Win32Error={lastError}; Holder={DescribeClipboardHolder()}");
+        AppLog.Warn($"Clipboard write gave up. {describe}; Attempts={attempts}; Win32Error={lastError}; Holder={DescribeClipboardHolder()}");
         return new ClipboardWriteOutcome(false, attempts, $"写入剪贴板失败 (Win32Error={lastError})", lastError);
     }
 
@@ -184,6 +206,69 @@ internal static class ClipboardWriter
 
         if (formats.Count == 0) AddText(formats, item.DisplayText);
         return formats;
+    }
+
+    private static List<ClipboardFormatData>? BuildFileDropFormats(IReadOnlyList<string> paths, out string? error)
+    {
+        error = null;
+        var files = new List<string>(paths.Count);
+        foreach (var path in paths)
+        {
+            if (string.IsNullOrWhiteSpace(path)) continue;
+            if (!File.Exists(path))
+            {
+                error = $"待粘贴的文件不存在：{path}";
+                return null;
+            }
+            files.Add(path);
+        }
+
+        if (files.Count == 0)
+        {
+            error = "没有可粘贴的文件";
+            return null;
+        }
+
+        var formats = new List<ClipboardFormatData>(2)
+        {
+            new(CfHDrop, BuildDropFiles(files)),
+        };
+
+        // Explorer publishes the intended effect alongside the file list. Without it some
+        // targets treat the drop as a move, and a shell paste can prompt to delete the source.
+        var effect = RegisteredFormat("Preferred DropEffect");
+        if (effect != 0) formats.Add(new ClipboardFormatData(effect, BitConverter.GetBytes(DropEffectCopy)));
+        return formats;
+    }
+
+    /// <summary>
+    /// Builds a CF_HDROP payload: a DROPFILES header followed by the UTF-16 file list,
+    /// each path null-terminated and the list closed by a second null.
+    /// </summary>
+    internal static byte[] BuildDropFiles(IReadOnlyList<string> paths)
+    {
+        var total = DropFilesHeaderSize + 2;
+        foreach (var path in paths) total += (path.Length + 1) * 2;
+
+        var payload = new byte[total];
+        using (var stream = new MemoryStream(payload, writable: true))
+        using (var writer = new BinaryWriter(stream))
+        {
+            writer.Write(DropFilesHeaderSize); // pFiles: offset of the file list
+            writer.Write(0);                   // pt.x
+            writer.Write(0);                   // pt.y
+            writer.Write(0);                   // fNC
+            writer.Write(1);                   // fWide: the list is UTF-16
+        }
+
+        var offset = DropFilesHeaderSize;
+        foreach (var path in paths)
+        {
+            var bytes = Encoding.Unicode.GetBytes(path);
+            bytes.CopyTo(payload, offset);
+            offset += bytes.Length + 2;
+        }
+        return payload;
     }
 
     private static void AddText(List<ClipboardFormatData> formats, string text)

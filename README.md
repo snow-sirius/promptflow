@@ -13,6 +13,7 @@ PromptFlow 是一款面向 Windows 的本地剪贴板助手。它会在后台保
 - 悬停预览可按行翻译（微软 Edge 免费接口，无需 Key）：译文插在对应原文行下方，可跨原文行只选中译文复制，也能一键复制全部译文或原文与译文交错内容。
 - 设置中可切换翻译引擎（Edge / Google / MyMemory）并指定目标语言，默认自动判断中英方向。
 - 右键词条可直接复制回系统剪贴板；写入会等待远控等程序释放被占用的剪贴板。
+- 右键菜单还能把正文导出成 `.txt` / `.md` 文件并以**文件**形式粘贴，用于绕过聊天框的字数上限；文件写在 `%LOCALAPPDATA%\PromptFlow\paste`，超过 7 天或数量过多时自动清理。
 - 数据默认保存在 `%LOCALAPPDATA%\PromptFlow\data`，可在设置中改到其他目录。
 
 ## 界面
@@ -71,6 +72,7 @@ PromptFlow is a local clipboard assistant for Windows. It keeps text, rich text,
 - Hover previews translate line by line through Microsoft Edge's free endpoint (no key): each translation sits under its source line, selections copy translations without the source text, and the whole translation or the interleaved original/translation can be copied in one action.
 - Settings let you switch the translation engine (Edge / Google / MyMemory) and pick a target language; the default detects Chinese/English direction automatically.
 - Right-click an entry to copy it back to the system clipboard; writes wait for contention from remote-control or clipboard-sync tools to clear.
+- The same menu can export the body as a `.txt` or `.md` file and paste it as a **file**, which sidesteps chat input length limits; files live in `%LOCALAPPDATA%\PromptFlow\paste` and are cleaned up after 7 days or when the folder grows too large.
 - Stores data locally at `%LOCALAPPDATA%\PromptFlow\data` by default; the location is configurable in Settings.
 
 ### Install and use
