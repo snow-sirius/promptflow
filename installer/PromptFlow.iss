@@ -1,5 +1,5 @@
-#define MyAppName "PromptFlow"
-#define MyAppVersion "1.0.11"
+﻿#define MyAppName "PromptFlow"
+#define MyAppVersion "1.0.12"
 #define MyAppPublisher "PromptFlow"
 #define MyAppExeName "PromptFlow.exe"
 #ifndef PublishDir
